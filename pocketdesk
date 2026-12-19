@@ -1,0 +1,14 @@
+#!/bin/zsh
+set -eu
+exe="${0:A:h}/PocketDesk56.app/Contents/MacOS/PocketDesk"
+if [[ "$#" == 1 && "$1" == "devices" ]]; then
+  if "$exe" --terminal devices; then exit 0; fi
+  echo '直接查询 ADB 失败。以下仅为应用内的设备卡快照，可用 refresh 请求刷新。' >&2
+  "$exe" --terminal list
+  exit 1
+fi
+if [[ "$#" == 0 || "$1" == "help" || "$1" == "-h" || "$1" == "--help" ]]; then
+  "$exe" --terminal help | sed 's/PocketDesk LAN.app/PocketDesk56.app/g'
+  exit 0
+fi
+exec "$exe" --terminal "$@"

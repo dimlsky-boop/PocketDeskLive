@@ -1,0 +1,34 @@
+# macOS and local builds
+.DS_Store
+._*
+*.app/
+.build/
+DerivedData/
+*.dSYM/
+*.zip
+*.tar.gz
+*.log
+# Local credentials and runtime data
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.mobileprovision
+*.sqlite*
+*.db
+*.json
+*.jsonl
+*.csv
+*.xlsx
+*.txt
+*.mov
+*.png
+*.jpg
+Care*/
+Screenshots/
+Recordings/
+!Samples/园区知识模板.csv
+!Samples/园区演练问答.csv
+!Samples/客户导入模板.csv
+!Samples/模拟问答.txt
