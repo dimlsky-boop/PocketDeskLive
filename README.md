@@ -1,5 +1,7 @@
 # PocketDesk Live 5.6 · 园区客户管理与接待工作台
 
+PocketDesk Live 采用 [GNU 通用公共许可证第 3 版（GPL-3.0）](LICENSE) 发布。
+
 适用于 Apple 芯片 Mac 和 macOS 26。提供多手机预览、园区客户管理、会话接待、知识库审核、SOP 和人工接管功能。
 
 ## 从源码运行
