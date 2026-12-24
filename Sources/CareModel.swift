@@ -69,6 +69,7 @@ struct Park:Codable,Identifiable {
     var customers:[Customer]?
     var lessons=[Lesson]()
     var procedures:[SOP]?
+    var observations:[DemoReview]?
     var tapes:[ActionTape]?
     var runHistory:[TapeReport]?
     var policy:CostPolicy?
@@ -173,11 +174,13 @@ final class CareStore:ObservableObject {
     @Published var file:CareFile
     @Published var alert=""
     @Published var selection:UUID?
+    @Published var forwardTicket:UUID?
     @Published var phoneKeys=[UUID:String]()
     @Published var tab=CareTab.crm
     @Published var crm=CRMNav()
     var crmDrafts=[UUID:CRMBuffer]()
     var url:URL
+    var isolatedTrial=false
     private var lockFile:Int32 = -1
     private func claim()throws{
         guard url==Self.location else{return}
@@ -217,6 +220,7 @@ final class CareStore:ObservableObject {
         if !locked && (source != url || seeded) && url==Self.location {save()}
     }
     @discardableResult func save()->Bool{
+        if isolatedTrial {return park.sandbox && url != Self.location}
         guard !locked else{alert="临时模式，原文件未覆盖";return false}
         do{
             try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
@@ -226,7 +230,7 @@ final class CareStore:ObservableObject {
         }catch{alert="保存失败，仅在当前会话生效。"+error.localizedDescription;return false}
     }
     func change(_ fn:(inout Park)->Void){let i=index;fn(&file.parks[i]);save()}
-    func switchPark(_ id:UUID){file.selected=id;crm=CRMNav();selection=nil;phoneKeys=[:];alert="";save()}
+    func switchPark(_ id:UUID){file.selected=id;crm=CRMNav();selection=nil;forwardTicket=nil;phoneKeys=[:];alert="";save()}
     func add(_ name:String){
         let label=String(name.neat.prefix(32))
         guard !label.isEmpty,!file.parks.contains(where:{$0.name==label}) else{alert="请填写不同的园区名";return}

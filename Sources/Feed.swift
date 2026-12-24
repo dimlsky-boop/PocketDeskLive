@@ -16,9 +16,67 @@ struct TouchMap {
 }
 
 final class PhoneFeed: ObservableObject {
+    let observeOnly:Bool
+    init(observeOnly:Bool=false){self.observeOnly=observeOnly}
+    @Published var holdNext=false
+    @Published private(set) var takeoverReason=""
+    private(set) var humanTakeover=false
+    var automationAllowed:Bool { !humanTakeover }
     @Published var image:CGImage?
     @Published var status="正在获取画面"
     @Published var busy=false
+    @Published private(set) var cooldownMS=0
+    private var cooldownID=UUID()
+    var cooling:Bool {cooldownMS>0}
+    var unavailable:Bool {busy || cooling}
+    private func resetCooldown(){cooldownID=UUID();cooldownMS=0}
+    func claimHumanControl(_ reason:String="人工接管") {
+        humanTakeover=true
+        takeoverReason=reason
+        onDuty=false
+        epoch=UUID()
+        status="人工接管 · "+reason
+    }
+    func clearHumanTakeover() {
+        humanTakeover=false
+        takeoverReason=""
+    }
+
+    // Interactive commands run immediately, exactly once. Only the local
+    // availability indicator is updated by the timer, never the phone.
+    @discardableResult func interactive(_ scope:ActionScope = .manual,
+        timing:ActionTiming = .load(),_ send:() throws->Bool) rethrows ->Bool {
+        guard !observeOnly,!unavailable else{return false}
+        claimHumanControl("人工触控")
+        guard try send() else{return false}
+        let ms=timing.interactivePause(scope)
+        if ms>0 {
+            let marker=UUID()
+            cooldownID=marker;cooldownMS=ms
+            DispatchQueue.main.asyncAfter(deadline:.now() + .milliseconds(ms)){[weak self] in
+                guard let self=self,self.cooldownID==marker else{return}
+                self.resetCooldown()
+            }
+        }
+        return true
+    }
+    @discardableResult func userInput(_ args:[String])->Bool{
+        let timing=ActionTiming.load()
+        return interactive(timing:timing){
+            var command=args
+            if command.count==6,command[0]=="swipe",let base=Int(command[5]){
+                let kind:MoveKind=(command[1]==command[3] && command[2]==command[4]) ? .hold:.drag
+                command[5]=String(timing.duration(kind,base:base,scope:.manual))
+            }
+            return input(command)
+        }
+    }
+    @discardableResult func userPaste(_ text:String)->Bool{
+        interactive{pasteDraft(text)}
+    }
+    func launchFromPanel(){
+        interactive{requestWeCom()}
+    }
     @Published var black=false
     static func blank(_ image:CGImage)->Bool {
         let w=48,h=96
@@ -41,6 +99,7 @@ final class PhoneFeed: ObservableObject {
     @Published private(set) var rtt:Int?
     private var video:VideoLink?
     private var target=CGSize.zero
+    var onDuty=false
     private var primary=true
     private var degraded=false
     private var attempt=0
@@ -57,13 +116,13 @@ final class PhoneFeed: ObservableObject {
         Date().timeIntervalSince(lastFrame)<4 || (video != nil && Date().timeIntervalSince(lastProbe)<5)
     }
     var stream:Bool {video != nil}
-    var fresh:Bool { !black && image != nil && !suspended && !busy && linkOK && videoDelay<0.5 }
+    var fresh:Bool { !black && image != nil && !suspended && !unavailable && linkOK && videoDelay<0.5 }
     func change(_ q:Quality){
         quality=q
         if !suspended {start(serial,kit,primary)}
     }
     func select(_ value:Bool){
-        if value != primary && !suspended && quality != .still {start(serial,kit,value)}
+        if !onDuty && value != primary && !suspended && quality != .still {start(serial,kit,value)}
         else {primary=value}
     }
     private func probe(_ id:UUID){
@@ -116,7 +175,7 @@ final class PhoneFeed: ObservableObject {
         queue.async { [weak self] in
             var reason="视频已中断"
             do {
-                try v.run(k,device,profile,frame:{ [weak self] img in
+                try v.run(k,device,profile,observeOnly:self?.observeOnly ?? true,frame:{ [weak self] img in
                     guard let me=self,me.token==id,me.video===v else{return}
                     let dark=Self.blank(img)
                     if let old=me.image,old.width != img.width || old.height != img.height {me.epoch=UUID()}
@@ -174,6 +233,7 @@ final class PhoneFeed: ObservableObject {
     private var gate=InputGate()
     func start(_ id:String,_ kit:Kit?,_ selected:Bool=true) {
         stop()
+        clearHumanTakeover()
         codec=""; serial=id; self.kit=kit; suspended=false
         status="正在获取画面"
         primary=selected;attempt=0;degraded=false;peak=0;detail="";rtt=nil;target = .zero
@@ -181,6 +241,8 @@ final class PhoneFeed: ObservableObject {
         else {meter="截图模式";pull(token)}
     }
     func stop() {
+        resetCooldown()
+        holdNext=false
         ticker?.invalidate();ticker=nil;video?.cancel();video=nil;lastProbe = .distantPast;videoDelay=0
         detail="";meter="已暂停";rtt=nil
         token=UUID(); epoch=UUID(); black=false; image=nil; busy=false; suspended=true
@@ -242,13 +304,15 @@ final class PhoneFeed: ObservableObject {
         }
     }
     func pasteDraft(_ text:String)->Bool {
-        guard fresh,primary,let link=video,VideoLink.clipboardPacket(text) != nil,
+        guard !observeOnly else{return false}
+        guard fresh,(primary || onDuty),let link=video,VideoLink.clipboardPacket(text) != nil,
               gate.accept(["paste",text],now:ProcessInfo.processInfo.systemUptime) else{return false}
         epoch=UUID()
         return link.paste(text)
     }
-    func openWeCom(){
-        guard let k=kit,!busy,!suspended,!black else{return}
+    func openWeCom(){_ = requestWeCom()}
+    private func requestWeCom()->Bool{
+        guard !observeOnly,let k=kit,!unavailable,!suspended,!black else{return false}
         let isVideo=stream,device=serial
         let id=isVideo ? token:UUID()
         token=id;busy=true;if !isVideo {image=nil};epoch=UUID();status="正在打开手机企业微信"
@@ -268,10 +332,12 @@ final class PhoneFeed: ObservableObject {
                 if isVideo {me.busy=false}else{me.pull(id)}
             }
         }
+        return true
     }
     @discardableResult func input(_ args:[String])->Bool {
+        guard !observeOnly else{return false}
         guard !black || args==["keyevent","224"] else{return false}
-        guard let k=kit,let pic=image,!busy,!suspended,linkOK,videoDelay<0.5 else{return false}
+        guard let k=kit,let pic=image,!unavailable,!suspended,linkOK,videoDelay<0.5 else{return false}
         let isVideo=stream
         var action=args
         if isVideo {
@@ -296,13 +362,16 @@ final class PhoneFeed: ObservableObject {
 }
 
 struct InputGate {
+    static let minimumMS=1000
     private var next:TimeInterval=0
     private var previous=[String]()
     private var repeatAfter:TimeInterval=0
     mutating func accept(_ args:[String],now:TimeInterval)->Bool {
-        guard now >= next, args != previous || now >= repeatAfter else {return false}
-        previous=args
-        next=now+1.0
+        // Different durations must not bypass the duplicate-gesture cooldown.
+        let key=args.first=="swipe" && args.count==6 ? Array(args.prefix(5)):args
+        guard now >= next, key != previous || now >= repeatAfter else {return false}
+        previous=key
+        next=now+Double(Self.minimumMS)/1000
         repeatAfter=now+2.0
         return true
     }
@@ -330,7 +399,7 @@ extension Kit {
 }
 
 extension PhoneFeed {
-    var taskKit:Kit? {primary && stream ? kit:nil}
+    var taskKit:Kit? {(primary || onDuty) && stream ? kit:nil}
     var taskDevice:String {serial}
     var taskSize:CGSize? {
         guard let pic=image,pic.width<pic.height,target.width>0,target.height>target.width,

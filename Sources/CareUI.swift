@@ -47,7 +47,7 @@ struct CareRail:View {
             Picker("园区",selection:Binding(get:{db.park.id},set:{coach.reset();db.switchPark($0)})){
                 ForEach(db.file.parks){p in Text(p.name).tag(p.id)}
             }.labelsHidden().frame(maxWidth:.infinity)
-            Text(db.park.sandbox ? "演练 · 虚构数据":"正式园区 · 人工发送").tagStyle(db.park.sandbox ? .orange:accent)
+            Text(db.park.sandbox ? "演练 · 虚构数据":(db.park.mode == .assist ? "正式园区 · 人工发送":"正式园区 · 可启动接待")).tagStyle(db.park.sandbox ? .orange:accent)
             Divider()
             ScrollView(.vertical,showsIndicators:false) {
                 VStack(alignment:.leading,spacing:3) {
@@ -57,7 +57,7 @@ struct CareRail:View {
                 }
             }
             Spacer()
-            Text("本机存储   /   5.6").font(.caption.monospaced()).foregroundStyle(.secondary)
+            Text("本机存储   /   5.14.0").font(.caption.monospaced()).foregroundStyle(.secondary)
         }.padding(14).frame(width:181).background(Color.black.opacity(0.23))
     }
 }
@@ -77,7 +77,7 @@ struct CarePage:View {
                 Spacer()
                 if db.tab == .inbox && db.crm.linked==nil && db.park.sandbox {Button("演练接待与转人工"){db.rehearseHelpDesk()}.buttonStyle(.borderedProminent)}
                 Text(db.park.name).foregroundStyle(.secondary)
-                Text(db.park.sandbox ? db.park.mode.rawValue+"演练":"真人审核").tagStyle()
+                Text(db.park.sandbox ? db.park.mode.rawValue+"演练":(db.park.mode == .assist ? "真人审核":"按 SOP 接待")).tagStyle()
             }
             if !db.alert.isEmpty {HStack{Text(db.alert).foregroundStyle(.orange);Spacer();Button("收起"){db.alert=""}}}
             Group{
@@ -144,13 +144,15 @@ struct LibraryPage:View{
                 }.frame(width:180)
                 if focusedID != nil {Button("显示全部资料"){focusedID=nil;kind=nil;query="";pendingOnly=false}}
                 Spacer()
-                if !db.park.sandbox && db.park.name == "园区 · 待核实" {
-                    Button("预览演练问答"){
+                if !db.park.sandbox && db.park.name.contains("杭") {
+                    Button("发布杭动路线与 SOP"){db.publishRoutes()}.disabled(db.locked)
+                    Button("预览杭动历史问答"){
                         do {preview=try CRMSeed.entries()}
                         catch{db.alert=error.localizedDescription}
                     }
                 }
             }
+            if db.park.name=="杭州动物园" {HangzhouReference()}
             if loading {ProgressView()}
             if items.isEmpty {ContentUnavailableView("还没有匹配的知识",systemImage:"books.vertical",description:Text("先导入园区资料，或添加一组标准问答。"))}
             ScrollView{
@@ -246,8 +248,8 @@ struct SettingsPage:View {
                     HStack{Text("客服称呼");TextField("客服称呼",text:$args.agent)}
                     HStack{Text("开场用语");TextField("可留空，例如「这里是小松。」",text:$args.greeting)}
                     Picker("语气",selection:$args.style){ForEach(["简洁","亲切"],id:\.self){Text($0)}}.pickerStyle(.segmented)
-                    Picker("演练模式",selection:$args.mode){ForEach(Mode.allCases,id:\.self){Text($0.rawValue).tag($0)}}.pickerStyle(.segmented).disabled(!db.park.sandbox)
-                    Text(db.park.sandbox ? args.mode.note:"正式园区只生成草稿，发送和转发均在手机端由人确认。").foregroundStyle(accent)
+                    Picker("接待模式",selection:$args.mode){ForEach(db.park.sandbox ? Mode.allCases:[.assist,.standard],id:\.self){Text($0.rawValue).tag($0)}}.pickerStyle(.segmented)
+                    Text(db.park.sandbox ? args.mode.note:"半自动可在手机工作台启动指定单聊的 SOP 自动回复。转发时请核对接收人。").foregroundStyle(accent)
                     Text(SystemLanguageModel.default.isAvailable ? "本机模型可用，可手动润色。":"本机模型不可用，仍能检索标准回答、编辑草稿和转人工。").foregroundStyle(.secondary)
                     Button("保存配置"){
                         guard !db.file.parks.contains(where:{$0.name==args.name.neat && $0.id != db.park.id}) else{db.alert="园区名称重复";return}

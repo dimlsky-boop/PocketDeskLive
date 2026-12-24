@@ -224,9 +224,9 @@ struct CRMBuffer {
 }
 enum CRMSeed {
     static func entries()throws->[Fact]{
-        guard let url=Bundle.main.url(forResource:"park-demo",withExtension:"csv") else{throw Issue("未找到园区演练样本，请从 Samples 手动导入。")}
+        guard let url=Bundle.main.url(forResource:"hangzhou",withExtension:"csv") else{throw Issue("未找到示例知识库，请从 Samples 手动导入。")}
         return try Intake.read(url).map{f in
-            var x=f;x.source="虚构演练样本 · 禁止用于正式接待";x.enabled=false;return x
+            var x=f;x.source="杭动 · 历史问答 2026-12-19 · 需对照园方资料";x.enabled=false;return x
         }
     }
 }

@@ -111,7 +111,7 @@ extension Desk {
                 let status=c.url != nil ? (c.viewer==nil ? "已登记，未开窗" : c.message) : (c.phone?.status ?? "离线")
                 return [c.key,"@"+c.group,c.phone?.model ?? "iPhone 只读",c.url == nil ? c.feed.status : (c.active ? "窗口已请求" : "未打开"),c.kind.title,status,c.feed.meter,c.feed.detail].joined(separator:"\t")
             }
-            return "PocketDesk Live 5.6 · \(all.count) 张设备卡 · \(layout.count) 个位置\n"+rows.joined(separator:"\n")
+            return "PocketDesk Live 5.14.0 · \(all.count) 张设备卡 · \(layout.count) 个位置\n"+rows.joined(separator:"\n")
         case "refresh" where a.isEmpty:
             guard kit != nil else{throw Issue("缺少安卓组件。")}
             scan();return "已请求刷新。稍后用 list 查看。"
@@ -191,6 +191,9 @@ struct JoinView:View {
                 Text("仅在可信私网使用。不要展示私聊或验证码，结束后在手机上停止广播。").font(.caption).foregroundStyle(.secondary)
             } else if desk.kit != nil {
                 Text("同一 Wi-Fi 下，在安卓 11 或更新系统的开发者选项打开「无线调试」。").foregroundStyle(.secondary)
+                BindButton(desk:desk)
+                DisclosureGroup("备用方式 · 配对码或手动连接"){
+                VStack(alignment:.leading,spacing:10){
                 Text("1   使用配对码配对设备").fontWeight(.medium)
                 TextField("配对 IP:端口",text:$pairAddr).textFieldStyle(.roundedBorder)
                 HStack{
@@ -205,6 +208,8 @@ struct JoinView:View {
                 }
                 if desk.busy {ProgressView().controlSize(.small)}
                 Text("两个端口通常不同。已自动连接的设备只需刷新。").font(.caption).foregroundStyle(.secondary)
+                }.padding(.top,8)
+                }
                 Button("重启空闲 ADB 服务"){desk.recoverIdleServer()}.disabled(desk.busy || desk.scanning).help("仅在无设备时重启本机调试服务，保留配对。")
             } else {Text("请先安装下方安卓组件。")}
         }.font(.callout).fixedSize(horizontal:false,vertical:true)

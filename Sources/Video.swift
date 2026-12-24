@@ -117,7 +117,7 @@ final class VideoLink {
             if let pic=pic {output(pic)}
         }}
     }
-    func run(_ k:Kit,_ serial:String,_ profile:(Int,Int,Int),frame:@escaping(CGImage)->Void,stats:@escaping(Int,Bool,Double)->Void)throws {
+    func run(_ k:Kit,_ serial:String,_ profile:(Int,Int,Int),observeOnly:Bool=false,frame:@escaping(CGImage)->Void,stats:@escaping(Int,Bool,Double)->Void)throws {
         let jar=k.scrcpy.deletingLastPathComponent().appendingPathComponent("scrcpy-server")
         guard let bytes=try? Data(contentsOf:jar),SHA256.hash(data:bytes).map({String(format:"%02x",$0)}).joined()=="7adb82c9634e015df3b34d7eef44a2a0fde4cd2a5d302a886e438e47f15c1739" else{throw Issue("需要随官方 5.1 版提供的服务端")}
         let id=String(format:"%08x",UInt32.random(in:1...0x7fffffff))
@@ -131,13 +131,13 @@ final class VideoLink {
         guard !stopped,let answer=adb(["forward","tcp:0","localabstract:scrcpy_"+id]),let port=UInt16(answer),port>0 else{throw Issue("ADB 视频通道建立失败")}
         var forwarded=true
         defer {if forwarded {_=adb(["forward","--remove","tcp:"+String(port)])}}
-        let args=["-s",serial,"shell","CLASSPATH="+path,"app_process","/","com.genymobile.scrcpy.Server","5.1","scid="+id,"tunnel_forward=true","audio=false","control=true","clipboard_autosync=false","power_on=false","cleanup=false","send_device_meta=false","video_codec=h264","max_size="+String(profile.0),"max_fps="+String(profile.1),"video_bit_rate="+String(profile.2)]
+        let args=["-s",serial,"shell","CLASSPATH="+path,"app_process","/","com.genymobile.scrcpy.Server","5.1","scid="+id,"tunnel_forward=true","audio=false",observeOnly ? "control=false":"control=true","clipboard_autosync=false","power_on=false","cleanup=false","send_device_meta=false","video_codec=h264","max_size="+String(profile.0),"max_fps="+String(profile.1),"video_bit_rate="+String(profile.2)]
         let p=k.makeProcess(k.adb,args:args)
         guard !stopped else{return}
         try p.run()
         defer {closeSocket();if p.isRunning {p.terminate()}}
         try connectLocal(port,p)
-        try openControl(port)
+        if !observeOnly {try openControl(port)}
         let codec=try take(4)
         guard codec==Data("h264".utf8) else {throw Issue("视频编码未匹配")}
         DispatchQueue.global(qos:.utility).async{

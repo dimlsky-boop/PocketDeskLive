@@ -129,7 +129,7 @@ private struct StepLine:View{
     }
 }
 
-struct LearningLab:View {
+struct GestureLab:View {
     @ObservedObject var db:CareStore
     @ObservedObject var desk:Desk
     @StateObject private var r=TapeRunner()
@@ -175,7 +175,7 @@ struct LearningLab:View {
     var header:some View{
         HStack(spacing:12){
             Text("示范学习").font(.title2.bold())
-            Text("本地回放").tagStyle(accent)
+            TimingButton().disabled(locked)
             Spacer()
             Picker("操作对象",selection:Binding(get:{source},set:{select($0)})){
                 Text("练习农场").tag("demo")

@@ -37,6 +37,7 @@ struct SOP:Identifiable,Codable,Equatable {
     var owner=""
     var escalate=""
     var includeTopics=false
+    var demoNotes:[String]?
     static func terms(_ raw:String)->[String]{
         raw.components(separatedBy:CharacterSet(charactersIn:"，,、|；;\n")).map(\.folded).filter{!$0.isEmpty}
     }
@@ -103,7 +104,7 @@ enum FlowEngine {
             if r.matches(q){return true}
             if r.exact || !r.includeTopics {return false}
             if r.end == .program && ["几点","时间","开场"].contains(where:q.contains) {return !find(.show,q,park).isEmpty}
-            if r.end == .location && ["哪里","在哪","哪儿","怎么走","怎么去"].contains(where:q.contains) {return !find(.animal,q,park).isEmpty}
+            if r.end == .location && ["哪里","在哪","哪儿","怎么走","怎么去","位置","在什么地方","哪个馆","怎么到"].contains(where:q.contains) {return !find(.animal,q,park).isEmpty}
             return false
         }
         let last=park.items.first{($0.threadID ?? $0.flow?.thread)==thread}
@@ -168,7 +169,7 @@ enum FlowEngine {
         if has(["明天","后天","昨天","周末","星期","下周","下个月","改期","停演","周一","周二","周三","周四","周五","周六","周日","月","号","今晚"]) && rule.end == .program {
             return resolve("非今日或场次有变 · 核对当日公告",human:true)
         }
-        if rule.end == .location && previous.waiting==nil && !has(["哪里","在哪","哪儿","怎么走","怎么去","位置","几号馆","找","怎么到","怎么去"]) && rule.includeTopics && !rule.exact {return t}
+        if rule.end == .location && previous.waiting==nil && !has(["哪里","在哪","哪儿","怎么走","怎么去","位置","在什么地方","哪个馆","怎么到","位置","几号馆","找","怎么到","怎么去"]) && rule.includeTopics && !rule.exact {return t}
         if rule.end == .location && has(["喂","摸","互动","开放","看得到","能看到","出展","闭馆","表演","演出","票价","停车","租车","厕所","洗手间"]) {return t}
         if rule.end == .program && has(["雨","天气","下雪"]) {return t}
         if rule.end == .card && has(["规则","打不开","次数","几次","怎么用","不能","转给","别人","群里"]) {return resolve("活动问题需人工核实 · 不转发",human:true)}

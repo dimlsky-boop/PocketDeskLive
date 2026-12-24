@@ -38,10 +38,15 @@ enum LAN {
 
 extension Kit {
     func wireless(_ action:String, _ endpoint:String, code:String="") throws -> String {
+        _=try performWireless(action,endpoint,code:code,qr:false)
+        if action=="pair" {return "已配对，正在查找手机。"}
+        return action=="connect" ? "无线连接成功，请刷新列表。" : "已断开指定地址。"
+    }
+    func performWireless(_ action:String,_ endpoint:String,code:String,qr:Bool)throws->String{
         guard ["pair","connect","disconnect"].contains(action), LAN.endpoint(endpoint) else {
             throw Issue("请填写手机上显示的局域网 IP 和端口，例如 192.168.1.20:37001。")
         }
-        if action=="pair" && code.range(of:"^[0-9]{6}$",options:.regularExpression)==nil {
+        if action=="pair" && code.range(of:qr ? "^[A-Za-z0-9]{18}$":"^[0-9]{6}$",options:.regularExpression)==nil {
             throw Issue("配对码应为六位数字。")
         }
         let process=makeProcess(adb,args:[action,endpoint])
@@ -59,16 +64,17 @@ extension Kit {
             if process.isRunning { process.terminate() }
             throw Issue("连接超时，请确认同一 Wi-Fi、无线调试已开启且端口有效。")
         }
-        let result=String(decoding:pipe.fileHandleForReading.readDataToEndOfFile(),as:UTF8.self).lowercased()
+        let result=String(decoding:pipe.fileHandleForReading.readDataToEndOfFile(),as:UTF8.self)
+        let lower=result.lowercased()
         let success=["pair":"successfully paired", "connect":"connected to ","disconnect":"disconnected"]
-        guard process.terminationStatus==0, result.contains(success[action]!),
-              !result.contains("failed"), !result.contains("cannot"), !result.contains("unable") else {
-            if result.contains("no route to host") {throw Issue("手机地址不可达。请核对当前 IP、本地网络权限与 Wi-Fi 隔离设置。")}
-            if result.contains("refused") {throw Issue("端口拒绝连接，请重新查看当前配对或连接端口。")}
+        guard process.terminationStatus==0, lower.contains(success[action]!),
+              !lower.contains("failed"), !lower.contains("cannot"), !lower.contains("unable") else {
+            if qr {throw Issue("扫码配对未完成。请检查同一 Wi-Fi 和手机授权，刷新二维码后重试。")}
+            if lower.contains("no route to host") {throw Issue("手机地址不可达。请核对当前 IP、本地网络权限与 Wi-Fi 隔离设置。")}
+            if lower.contains("refused") {throw Issue("端口拒绝连接，请重新查看当前配对或连接端口。")}
             throw Issue(action=="pair" ? "配对失败。请重新打开「使用配对码配对设备」，核对配对端口和新码。" : "连接操作失败。请检查无线调试主页的连接端口、网络隔离和配对状态。")
         }
-        if action=="pair" { return "已配对。如未自动出现，请用无线调试主页的端口连接。" }
-        return action=="connect" ? "无线连接成功，请刷新列表。" : "已断开指定地址。"
+        return result
     }
 }
 
@@ -101,7 +107,7 @@ final class Mailbox {
     let fm=FileManager.default
     var source:DispatchSourceFileSystemObject?
     init(directory:URL=FileManager.default.temporaryDirectory) {
-        path=directory.appendingPathComponent("PocketDesk-Care56-\(getuid())",isDirectory:true)
+        path=directory.appendingPathComponent("PocketDesk-Care58-\(getuid())",isDirectory:true)
     }
     func prepare() throws {
         if !fm.fileExists(atPath:path.path) {
@@ -156,21 +162,21 @@ final class Mailbox {
             }
             Thread.sleep(forTimeInterval:0.05)
         }
-        throw Issue("未收到响应。请打开随包的 PocketDesk56.app，在同一个 Mac 用户下运行终端。")
+        throw Issue("未收到响应。请打开随包的 PocketDesk514.app，在同一个 Mac 用户下运行终端。")
     }
     deinit {source?.cancel()}
 }
 
 enum Terminal {
     static let help="""
-    PocketDesk Live 5.6    ·    ./pocketdesk <命令>
+    PocketDesk Live 5.14.0    ·    ./pocketdesk <命令>
     doctor                      查看本机组件
     pair IP:配对端口              在终端隐式输入六位配对码
     connect IP:连接端口           已配对设备的无线调试主页端口
     disconnect IP:连接端口        仅断开指定的无线地址
     devices                     直接列出 ADB 设备，不依赖桌面应用
 
-    以下命令与运行中的 PocketDesk56.app 同步
+    以下命令与运行中的 PocketDesk514.app 同步
     list                        当前设备编号、分组和窗口状态
     refresh                     请求刷新 ADB，完成后用 list 查看
     ios http://内网IP:端口/      登记一部 iPhone 的网页投屏（只读），每台执行一次
@@ -187,7 +193,7 @@ enum Terminal {
     static func run(_ args:[String]) throws ->String {
         guard let op=args.first, !["help","-h","--help"].contains(op) else{return help}
         if op=="doctor" {
-            return "PocketDesk Live 5.6 · " + (Kit.detect().map{"ADB + scrcpy 已找到\n"+$0.scrcpy.path} ?? "请先在桌面应用安装安卓组件")
+            return "PocketDesk Live 5.14.0 · " + (Kit.detect().map{"ADB + scrcpy 已找到\n"+$0.scrcpy.path} ?? "请先在桌面应用安装安卓组件")
         }
         if ["pair","connect","disconnect","devices"].contains(op) {
             guard let k=Kit.detect() else{throw Issue("未找到安卓组件。")}

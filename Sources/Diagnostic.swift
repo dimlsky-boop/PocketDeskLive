@@ -43,6 +43,8 @@ struct LinkPanel:View {
     @ObservedObject var desk:Desk
     @Binding var address:String
     @Binding var paused:Bool
+    @State private var manual=false
+    @State private var removing:SavedPhone?
     @State private var probing=false
     @State private var detail=""
     @State private var services=[Beacon]()
@@ -51,18 +53,39 @@ struct LinkPanel:View {
         VStack(alignment:.leading,spacing:6) {
             HStack(spacing:10){
                 Image(systemName:"wifi").foregroundStyle(Color.mint)
+                Toggle("自动重连",isOn:$desk.auto).toggleStyle(.switch).controlSize(.small)
+                    .onChange(of:desk.auto){_,on in
+                        SavedPhone.store.set(on,forKey:"auto")
+                        if on {desk.retryBindings()}
+                    }
+                if !desk.bindings.isEmpty{
+                    Menu("已绑定 · \(desk.bindings.count)"){
+                        ForEach(desk.bindings){item in
+                            Menu(item.name+" · "+String(item.id.prefix(6))){
+                                Button("移除自动重连记录"){removing=item}
+                            }
+                        }
+                    }.frame(width:118)
+                    Button("重新查找"){desk.retryBindings()}.disabled(paused || !desk.auto || desk.busy || desk.scanning || desk.recovering)
+                }
+                Text(paused ? "画面与重连已暂停":desk.auto ? desk.diagnosis:"自动重连已关闭")
+                    .foregroundStyle(.secondary).font(.callout).lineLimit(1).help(desk.diagnosis)
+                Spacer()
+                Button(manual ? "收起":"手动连接"){manual.toggle()}
+            }
+            if manual{
+            HStack(spacing:10){
                 TextField(desk.destination.isEmpty ? "手机 IP:连接端口":desk.destination,text:$address)
                     .textFieldStyle(.roundedBorder).frame(width:183)
                 Button("立即连接"){
                     let a=address.trimmingCharacters(in:.whitespacesAndNewlines)
                     if !a.isEmpty {
                         guard LAN.endpoint(a) else {desk.diagnosis="请核对内网 IP 和连接端口";return}
-                        desk.remember(a);address=""
-                    }
-                    detail="";desk.retryNow()
+                        desk.radio("connect",address:a,code:"");address=""
+                    }else if !desk.destination.isEmpty {desk.retryNow()}
+                    else{detail="请输入连接地址，或使用上方的扫码绑定。";return}
+                    detail=""
                 }.disabled(paused || desk.busy || desk.scanning || desk.recovering || probing)
-                Toggle("自动恢复",isOn:$desk.auto).toggleStyle(.switch).controlSize(.small)
-                    .onChange(of:desk.auto){_,on in if on {desk.plan.success()} }
                 Button(probing ? "检查中…":"检测网络"){
                     let target=address.isEmpty ? desk.destination:address.trimmingCharacters(in:.whitespacesAndNewlines)
                     probing=true
@@ -76,14 +99,12 @@ struct LinkPanel:View {
                             let found=k.beacons()
                             DispatchQueue.main.async {
                                 discovering=false;services=found
-                                detail=found.isEmpty ? "未发现无线调试广播，请检查同一 Wi-Fi 或用 USB 连接。":"仅选择与手机无线调试主页一致的地址，再点立即连接。"
+                                detail=found.isEmpty ? "未发现无线调试广播，请检查同一 Wi-Fi 和本地网络权限。":"仅选择与手机无线调试主页一致的地址，再点立即连接。"
                             }
                         }
                     }.disabled(discovering || paused)
                 }
                 Spacer()
-                Text(paused ? "预览与新重连请求已暂停":desk.auto ? desk.diagnosis:"自动恢复已关")
-                    .foregroundStyle(.secondary).font(.callout).lineLimit(1).help(desk.diagnosis)
             }
             if !services.isEmpty {
                 ScrollView(.horizontal){
@@ -95,6 +116,9 @@ struct LinkPanel:View {
             if !detail.isEmpty {
                 HStack{Text(detail).font(.callout).foregroundStyle(Color.mint);Spacer();Button("收起"){detail=""}.controlSize(.small)}
             }
+            }
+        }.alert(item:$removing){item in
+            Alert(title:Text("移除 "+item.name+" 的重连记录？"),message:Text("只移除工作台的记录。若要撤销 ADB 授权，请在手机无线调试中忘记此电脑。"),primaryButton:.destructive(Text("移除")){desk.forgetBinding(item)},secondaryButton:.cancel(Text("取消")))
         }.onChange(of:desk.all.filter{$0.phone?.ready==true}.count){_,n in
             if n>0 {services=[];detail=""}
         }.padding(.horizontal,20).padding(.vertical,10)

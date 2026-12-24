@@ -14,7 +14,7 @@ enum Zoo {
         return [a,b,c]
     }
     static var pending:Park {
-        var p=Park(name:"园区 · 待核实")
+        var p=Park(name:"杭动 · 待核实")
         for (topic,tags,kind) in [("卡皮巴拉","水豚,卡皮吧啦",Kind.animal),("大熊猫","熊猫馆",.animal),("小动物乐园","小动物区",.animal),("卡皮巴拉","水豚",.visit),("演出名称待填写","",.show),("抽奖助手","抽奖",.lottery)] {
             var f=Fact(question:topic,answer:"待填写",tags:tags,source:"待核实 · 请替换为园区资料")
             f.kind=kind;p.facts.append(f)
@@ -30,7 +30,7 @@ enum Zoo {
         func hold(_ note:String)->MatchPlan{MatchPlan(item:nil,score:0,why:note)}
         let redemption=has(["核销","兑换","兑奖","领奖","中奖","抽中","抽到了","抵扣","优惠","块钱","多少钱","几折","折扣","抽不到","没抽到","用券"])
         let lottery=has(["抽奖","想抽","再抽","抽一次","小程序","来一抽","抽一下"]) || ["抽","抽吧","要抽","可以抽吗"].contains(q)
-        let locate=has(["哪里","在哪","哪儿","怎么走","怎么去","位置","怎么找","在哪边","到哪","几号馆"])
+        let locate=has(["哪里","在哪","哪儿","怎么走","怎么去","位置","在什么地方","哪个馆","怎么到","位置","怎么找","在哪边","到哪","几号馆"])
         let show=has(["演出","表演","场次","剧场","开演","排期"]) || (previous?.fact?.kind == .show && has(["几点","下午","上午","明天","今天","下一场","时间"]))
         let visit=has(["互动","能摸","摸摸","喂食","投喂","放出来","能看到","能看吗","开放","能见到","出展","闭馆","还在吗"])
         if redemption {return hold(locate ? "复合咨询 · 分别核对展区位置和优惠规则":"优惠或核销 · 核实券种、适用项目和有效期，不发抽奖卡")}

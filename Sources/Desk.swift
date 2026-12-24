@@ -5,7 +5,7 @@ final class DeviceCard: ObservableObject, Identifiable {
     let id: String
     let feed=PhoneFeed()
     @Published var instruction=""
-    @Published var lastBrief=""
+    @Published var lastBrief="" 
     let label: String
     var url: URL?
     @Published var group="A"
@@ -31,6 +31,7 @@ final class Desk: ObservableObject {
     @Published var apple = DeviceCard(id:"apple-mirror",label:"iPhone 镜像")
     @Published var cards: [DeviceCard] = []
     @Published var streams:[DeviceCard]=[]
+    @Published var pairingOpen=false
     @Published var busy=false
     @Published var selected="A"
     var iosSequence=0
@@ -45,9 +46,11 @@ final class Desk: ObservableObject {
     @Published var showing = false
     @Published var help = false
     @Published var destination=""
-    @Published var diagnosis="使用无线调试主页的连接端口，配对码只用于首次授权"
+    @Published var diagnosis="首次用手机扫码，已绑定设备自动重连"
     @Published var recovering=false
-    @Published var auto=true
+    @Published var auto = SavedPhone.store.object(forKey:"auto") as? Bool ?? true
+    @Published var bindings=SavedPhone.load()
+    var retryByID=[String:RetryPlan]()
     var hold=false
     var discoveryDue:TimeInterval=0
     var serviceID=""
@@ -289,7 +292,7 @@ struct DeskView: View {
                     .foregroundStyle(.white).frame(width:38,height:38).background(.indigo,in:RoundedRectangle(cornerRadius:11))
                 VStack(alignment:.leading,spacing:2) {
                     Text("分屏台").font(.title2.bold())
-                    Text("PocketDesk  /  Live  5.6").font(.caption).foregroundStyle(.secondary)
+                    Text("PocketDesk  /  Live  5.14.0").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button(action:{desk.help=true}) {Image(systemName:"questionmark.circle").font(.title3)}.buttonStyle(.plain).help("使用说明")
@@ -411,11 +414,21 @@ final class Delegate: NSObject, NSApplicationDelegate {
         let screen = NSScreen.screens.first?.visibleFrame ?? NSRect(x:0,y:0,width:1200,height:820)
         let frame = screen.insetBy(dx:24,dy:24)
         window = NSWindow(contentRect:frame,styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
-        window.title = "PocketDesk 5.6  ·  园区客服工作台"
+        window.title = "PocketDesk 5.14.0  ·  园区客服工作台"
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: Studio(desk:desk))
-        window.setFrame(frame,display:false)
-        window.minSize = NSSize(width:1100,height:690)
+        let previous = ["local.pocketdesk.care571","local.pocketdesk.care58","local.pocketdesk.care59","local.pocketdesk.care510","local.pocketdesk.care511","local.pocketdesk.care512"].contains{!NSRunningApplication.runningApplications(withBundleIdentifier:$0).isEmpty}
+        let standalone = previous || CommandLine.arguments.contains("--patrol")
+        if standalone {
+            window.title="PocketDesk 5.14.0  ·  手机巡查"
+            window.contentView=NSHostingView(rootView:PatrolWindow(desk:desk))
+            window.setContentSize(NSSize(width:875,height:620))
+            window.contentMinSize=NSSize(width:820,height:565)
+            window.center()
+        } else {
+            window.contentView = NSHostingView(rootView: Studio(desk:desk))
+            window.setFrame(frame,display:false)
+            window.minSize = NSSize(width:1100,height:690)
+        }
         let menu = NSMenu()
         let main = NSMenuItem()
         menu.addItem(main)
@@ -430,6 +443,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         }
         NSApp.mainMenu=menu
         window.makeKeyAndOrderFront(nil)
+        if standalone {NSApp.activate(ignoringOtherApps:true);return}
         do {
             try desk.mailbox.serve { [weak self] args in
                 guard let self=self else{throw Issue("应用已退出")}

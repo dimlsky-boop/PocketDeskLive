@@ -116,6 +116,11 @@ struct FlowCenter:View {
                 if r.includeTopics && !r.exact && [.program,.location].contains(r.end) {Text("同时识别库内名称与问路或时间意图").font(.caption).foregroundStyle(.secondary)}
                 if !r.escalate.isEmpty {Text("遇到以下词转人工  "+r.escalate).font(.caption).foregroundStyle(.orange)}
             }.slab()
+            if let notes=r.demoNotes {
+                DisclosureGroup("示范检查单 · 仅供人工复核"){
+                    ForEach(notes.indices,id:\.self){i in Text(notes[i]).frame(maxWidth:.infinity,alignment:.leading)}
+                }.slab()
+            }
             ForEach(Array(r.questions.enumerated()),id:\.element.id){i,q in
                 VStack(alignment:.leading,spacing:8){
                     HStack{Text("\(i+1)").tagStyle();Text(q.kind.rawValue).bold();Spacer();Text("已有信息则跳过").font(.caption).foregroundStyle(.secondary)}
@@ -140,17 +145,23 @@ struct FlowEditor:View {
     let park:Park
     @State var rule:SOP
     let save:(SOP)->Void
+    var draftOnly=false
     @Environment(\.dismiss) var dismiss
     var body:some View{
         VStack(alignment:.leading,spacing:14){
             HStack{
                 Text("编辑接待 SOP").font(.title2.bold())
                 Spacer()
-                Toggle("保存后启用",isOn:$rule.enabled).toggleStyle(.switch)
+                if draftOnly {Text("仅存为停用草稿").tagStyle(.orange)} else {Toggle("保存后启用",isOn:$rule.enabled).toggleStyle(.switch)}
             }
             ScrollView{
                 VStack(alignment:.leading,spacing:13){
                     TextField("流程名称",text:$rule.name)
+                    if let notes=rule.demoNotes {
+                        DisclosureGroup("示范检查单 · 仅供参考，随流程保存"){
+                            ForEach(notes.indices,id:\.self){i in Text(notes[i]).frame(maxWidth:.infinity,alignment:.leading)}
+                        }
+                    }
                     HStack{
                         Text("触发条件").bold()
                         Spacer()
@@ -188,7 +199,7 @@ struct FlowEditor:View {
                         }
                     }
                     if rule.end == .card {
-                        Text("仅在游客明确表示参加、活动唯一且有效时生成核对清单，实际转发由人完成。").font(.callout).foregroundStyle(.orange)
+                        Text("仅在游客明确表示参加、活动唯一且有效时生成核对清单，可进入手机工作台定位原卡、长按和转发，收件人与发送由人确认。").font(.callout).foregroundStyle(.orange)
                     }
                     HStack{
                         TextField("人工接管岗位",text:$rule.owner)

@@ -25,7 +25,8 @@ struct RetryPlan {
     mutating func success(){self=RetryPlan()}
 }
 extension Kit {
-    func beacons()->[Beacon] {
+    func beacons()->[Beacon] { Beacon.parse((try? mdnsOutput()) ?? "") }
+    func mdnsOutput()throws->String {
         let p=makeProcess(adb,args:["mdns","services"])
         let pipe=Pipe()
         p.standardOutput=pipe
@@ -36,8 +37,9 @@ extension Kit {
             defer {timer.cancel()}
             let data=try pipe.fileHandleForReading.readToEnd() ?? Data()
             p.waitUntilExit()
-            return Beacon.parse(String(decoding:data,as:UTF8.self))
-        }catch {if p.isRunning {p.terminate()};return []}
+            guard p.terminationStatus==0 else{throw Issue("ADB 未能查询局域网广播。")}
+            return String(decoding:data,as:UTF8.self)
+        }catch {if p.isRunning {p.terminate()};throw Issue("请检查安卓组件和 Mac 的本地网络权限。")}
     }
 }
 extension Desk {
@@ -57,14 +59,13 @@ extension Desk {
         scan()
     }
     func reconcile(_ list:[Phone],kit k:Kit) {
-        guard auto,!recovering,!busy,!hold else{return}
+        guard auto,!recovering,!busy,!hold,!pairingOpen else{return}
+        if !bindings.isEmpty {recoverBindings(list,k);return}
         let now=ProcessInfo.processInfo.systemUptime
         let online=list.filter{$0.ready && LAN.wifi($0.serial)}
-        if destination.isEmpty && online.count==1 {
-            let id=online[0].serial
-            if LAN.endpoint(id){remember(id)}
-            else if id.hasSuffix("._adb-tls-connect._tcp"){serviceID=String(id.dropLast("._adb-tls-connect._tcp".count))}
-        }
+        // Legacy manual connections are tracked only after an explicit connect.
+        // Do not adopt an arbitrary connected device after a binding is removed.
+        guard !destination.isEmpty || !serviceID.isEmpty else{return}
         let named=serviceID.isEmpty ? "" : serviceID+"._adb-tls-connect._tcp"
         let up=online.contains{$0.serial==destination || $0.serial==named}
         if up {
@@ -92,6 +93,7 @@ extension Desk {
                     self.serviceID=matched[0].name
                 }
                 guard !up else{return}
+                guard service.isEmpty || matched.count==1 else {self.diagnosis="等待原手机的无线调试广播";return}
                 let target=self.destination
                 guard LAN.endpoint(target) else {self.diagnosis="未发现原手机广播 · 请核对连接地址";return}
                 self.recovering=true

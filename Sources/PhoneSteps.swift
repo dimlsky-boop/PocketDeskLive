@@ -8,6 +8,7 @@ struct WeNode {
     var editor:Bool
     var focused:Bool
     var active:Bool
+    var picture=false
 }
 final class WeScreen:NSObject,XMLParserDelegate {
     private(set) var nodes=[WeNode]()
@@ -27,7 +28,7 @@ final class WeScreen:NSObject,XMLParserDelegate {
         guard v.count==4,v[2]>v[0],v[3]>v[1],v[2]<=size.width,v[3]<=size.height else{return}
         let rect=CGRect(x:v[0],y:v[1],width:v[2]-v[0],height:v[3]-v[1])
         let edit=a["class"]?.hasSuffix("EditText")==true
-        nodes.append(WeNode(value:edit || !value.isEmpty ? value:desc,bounds:rect,editor:edit,focused:a["focused"]=="true",active:a["enabled"]=="true" && a["password"] != "true"))
+        nodes.append(WeNode(value:edit || !value.isEmpty ? value:desc,bounds:rect,editor:edit,focused:a["focused"]=="true",active:a["enabled"]=="true" && a["password"] != "true",picture:a["class"]?.hasSuffix("ImageView")==true))
     }
     static func read(_ data:Data,size:CGSize)throws->WeScreen{
         let failure=Issue("无法读取企微控件，请核实前台应用、解锁状态和竖屏方向。")
@@ -46,9 +47,15 @@ final class WeScreen:NSObject,XMLParserDelegate {
         text.range(of:"[（(][0-9]+[）)]",options:.regularExpression)==nil && text.rangeOfCharacter(from:.controlCharacters)==nil
     }
     var editors:[WeNode]{nodes.filter{$0.editor}}
+    static func timestamp(_ text:String)->Bool {
+        text.neat.range(of:#"^((昨天|今天|前天|星期[一二三四五六日]|周[一二三四五六日]|[0-9]{1,2}月[0-9]{1,2}日)\s*)?(上午|下午|晚上|中午|凌晨)?\s*([01]?[0-9]|2[0-3])[:：][0-5][0-9]$"#,options:.regularExpression) != nil
+    }
     func header()throws->String{
-        let rows=nodes.filter{!$0.editor && Self.validTitle($0.value) && $0.bounds.midY/size.height<0.14 && abs($0.bounds.midX/size.width-0.5)<0.16}
-        guard rows.count==1,editors.count==1 else{throw Issue("无法确认唯一聊天标题和文字输入框。请打开本人自聊，切换为文字输入。")}
+        let rows=nodes.filter{ n in
+            guard !n.editor,!["@微信","微信"].contains(n.value),Self.validTitle(n.value),!Self.timestamp(n.value) else{return false}
+            return n.bounds.minY/size.height<0.104 && n.bounds.midY/size.height<0.100 && abs(n.bounds.midX/size.width-0.5)<0.16
+        }
+        guard rows.count==1,editors.count==1 else{throw Issue("检测到 \(rows.count) 个标题、\(editors.count) 个输入框。请核对单聊和文字模式。")}
         return rows[0].value
     }
     func listTarget(_ title:String)throws->CGPoint {
@@ -60,6 +67,13 @@ final class WeScreen:NSObject,XMLParserDelegate {
         guard hits.count==1 else{throw Issue("列表中找不到唯一自聊名称。请手动进入，未点击。")}
         return CGPoint(x:hits[0].bounds.midX,y:hits[0].bounds.midY)
     }
+    var signature: String {
+        nodes.map { node in
+            let r = node.bounds
+            return "\(node.value)|\(Int(r.minX))|\(Int(r.minY))|\(Int(r.width))|\(Int(r.height))|\(node.editor ? 1 : 0)|\(node.focused ? 1 : 0)"
+        }.joined(separator: "\n")
+    }
+
     func field(_ name:String,expect:String="",focus:Bool=false)throws->WeNode{
         guard try header()==name,let input=editors.first,input.active,input.bounds.width>size.width*0.24,input.bounds.midY>size.height*0.35 else{throw Issue("会话或输入框与目标不符，已停下。")}
         guard input.value==expect || (expect.isEmpty && !focus && !input.focused && ["发消息或按住...","发消息或按住…","发消息或按住说话"].contains(input.value)) else{throw Issue(expect.isEmpty ? "输入框中已有文字，保留原草稿。":"未能确认草稿完全一致，勿重复执行。")}
@@ -104,6 +118,7 @@ extension PhoneFeed:MobileIO {}
     @Published var verified=false
     private var job:Task<Void,Never>?
     private var generation=UUID()
+    private let safety=InteractionCircuit("自聊任务",threshold:1)
     func stop(){
         generation=UUID()
         job?.cancel();job=nil
@@ -117,17 +132,20 @@ extension PhoneFeed:MobileIO {}
     func execute(_ feed:MobileIO,title:String,draft:String,launch:Bool,delay:UInt64=1_600_000_000)async{
         guard !running,!Task.isCancelled,WeScreen.validTitle(title),VideoLink.clipboardPacket(draft) != nil else{return}
         let id=UUID();generation=id;running=true;reads=0;actions=0;steps=[];verified=false
+        safety.reset()
         defer{if generation==id {running=false;job=nil}}
         var epoch=feed.epoch
         func check()throws {
             try Task.checkCancellation()
-            guard generation==id,feed.epoch==epoch,feed.fresh else{throw Issue("屏幕被操作或连接已改变，已停止。")}
+            guard generation==id,!safety.blocked,(feed as? PhoneFeed)?.automationAllowed ?? true,feed.epoch==epoch,feed.fresh else{throw Issue(safety.blocked ? safety.label : "屏幕被操作或连接已改变，已停止。")}
         }
         func settle(_ action:String)async throws{
             epoch=feed.epoch;actions+=1;steps.append(action)
-            try await Task.sleep(nanoseconds:delay)
-            for _ in 0..<24 where !feed.fresh {try await Task.sleep(nanoseconds:200_000_000)}
-            try check()
+            try await AdaptiveInteractionWait.condition(
+                timeout: 8,
+                check: { try check() },
+                ready: { feed.fresh && ((feed as? PhoneFeed)?.unavailable != true) }
+            )
         }
         func page()async throws->WeScreen{
             try check();reads+=1
@@ -161,7 +179,8 @@ extension PhoneFeed:MobileIO {}
             _=try final.field(title,expect:draft)
             verified=true;steps.append("回读一致，已停在发送前")
         }catch{
-            if generation==id {steps.append(error.localizedDescription)}
+            safety.trip(error.localizedDescription,hard:true)
+            if generation==id {steps.append(safety.label)}
         }
     }
 }

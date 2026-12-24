@@ -27,6 +27,7 @@ import FoundationModels
     var demo:Bool {board.binding=="demo"}
     var device:String {board.binding}
     var occupied:Bool {playing || working}
+    var timingProvider:()->ActionTiming={ActionTiming.load()}
     var waitClock:(UInt64)async throws->Void={try await Task.sleep(nanoseconds:$0)}
     var onReport:((TapeReport)->Void)?
     var canRun:Bool { !occupied && !recording && tape.runnable && frame.map(tape.accepts)==true }
@@ -97,6 +98,7 @@ import FoundationModels
         guard recording,!occupied,let shown=frame,move.valid,move.kind != .wait else{return}
         guard tape.steps.count<=198 else{note="步骤已达录制上限，请结束录制。";return}
         working=true;let id=version
+        let captureWait=demo ? UInt64(120_000_000):timingProvider().afterAction(1_000_000_000,scope:.manual)
         let idle=lastStep.map{min(86400,Int(max(0,ProcessInfo.processInfo.systemUptime-$0)))}
         pending=Task{
             defer{if id==version{working=false}}
@@ -107,7 +109,7 @@ import FoundationModels
                 guard try shown.mark(move.from).same(before) else{throw Issue("画面有变化，已刷新，未点击。请重新示范。")}
                 try await board.perform(move,frame:initial)
                 try check(id);actions+=1
-                try await waitClock(demo ? 120_000_000:1_000_000_000)
+                try await waitClock(captureWait)
                 try check(id)
                 let after=try await observe(id)
                 let post=try after.mark(move.from)
@@ -157,10 +159,18 @@ import FoundationModels
         try check(id)
         while paused{try await waitClock(200_000_000);try check(id)}
     }
-    private func sleep(_ seconds:Int,_ id:UUID)async throws{
+    private func sleep(_ seconds:Int,_ id:UUID,extra:Int=0)async throws{
         for remaining in (0..<seconds).reversed() {
             try await gate(id);countdown=remaining+1
             try await waitClock(1_000_000_000)
+        }
+        var left=extra
+        while left>0{
+            try await gate(id)
+            countdown=(left+999)/1000
+            let part=min(200,left)
+            try await waitClock(UInt64(part)*1_000_000)
+            left-=part
         }
         countdown=0;try await gate(id)
     }
@@ -177,7 +187,7 @@ import FoundationModels
     }
     func execute(once:Bool)async {
         guard canRun,!Task.isCancelled else{return}
-        let id=version,total=once ? 1:tape.rounds
+        let id=version,total=once ? 1:tape.rounds,timing=timingProvider()
         playing=true;paused=false;failed=false;actions=0;completed=0;checks=0;log=[];advice=""
         defer{if id==version {playing=false;paused=false;countdown=0;pending=nil}}
         do{
@@ -193,14 +203,25 @@ import FoundationModels
                     guard let pre=step.before,let post=step.after else{throw Issue("步骤缺少核对条件。")}
                     let shot=try await expect(pre,at:step.move.from,id:id,post:false)
                     try check(id)
-                    try await board.perform(step.move,frame:shot)
+                    let move=timing.adjusted(step.move)
+                    try await board.perform(move,frame:shot)
                     try check(id);actions+=1
-                    try await sleep(step.settle,id)
+                    let extra=timing.extra(.playback)
+                    try await sleep(step.settle,id,extra:extra)
                     _=try await expect(post,at:step.move.from,id:id,post:true)
-                    write("第 \(round) 轮 · "+step.label+" · 校验通过")
+                    var detail=""
+                    if timing.active(.playback) {
+                        detail=" · 等待 \(step.settle*1000+extra) ms"
+                        if move.ms>0 {detail+=" · \(move.kind.rawValue) \(move.ms) ms"}
+                    }
+                    write("第 \(round) 轮 · "+step.label+detail+" · 校验通过")
                 }
                 completed=round
-                if round<total {note="等待下一轮";try await sleep(tape.gap,id)}
+                if round<total {
+                    let extra=timing.roundExtra()
+                    note="等待下一轮 · \(tape.gap*1000+extra) ms"
+                    try await sleep(tape.gap,id,extra:extra)
+                }
             }
             write("已完成 \(completed) 轮，共 \(actions) 个手势。");report("完成")
         }catch{

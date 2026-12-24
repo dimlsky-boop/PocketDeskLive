@@ -134,6 +134,10 @@ struct TicketView:View {
                 if item.stage == .review || item.stage == .human {
                     if item.stage == .human {
                         Text(item.origin+" · "+(item.claimed == nil ? "等待认领":"已认领 · "+item.owner)).foregroundStyle(.orange)
+                        if db.park.name=="杭州动物园" {HangzhouReference().slab()}
+                        if item.reason.hasPrefix("缺少唯一有效活动"){
+                            Button("去知识库核实活动有效期"){db.navigate(.library)}
+                        }
                         if item.reason.hasPrefix("抽奖卡片"){
                             if item.flow==nil || usable {CardTask(db:db,ticket:item)}
                             else {Text("该检查单已失效，请重新核对活动与意愿。").foregroundStyle(.orange)}
@@ -218,8 +222,14 @@ struct CardTask:View {
                 Toggle("已看到游客明确要参加",isOn:$intent)
                 Toggle("已核对小程序名称、活动标题与有效期",isOn:$authentic)
                 Toggle("仅当前这位游客，已核对对象",isOn:$recipient)
-                Button(db.park.sandbox ? "模拟卡片核对":"生成转发检查单"){
+                Button(db.park.sandbox ? "模拟卡片核对":"在手机工作台转发原卡"){
                     guard Zoo.card(db.park)==card,ticket.flow==nil || db.stillValid(ticket) else{result="活动已变更，请停止。";return}
+                    if !db.park.sandbox {
+                        guard ticket.flow?.cardID==card.id,ticket.stage == .human else{result="缺少当前 SOP 的参加确认，请在会话核实。";return}
+                        db.forwardTicket=ticket.id
+                        db.navigate(.home)
+                        return
+                    }
                     result="请在企微找到原卡片，选择转发，核对唯一接收人后停下。不要用截图或文字替代小程序。未发送。"
                 }.disabled(!(intent && recipient && authentic))
                 Text(result).font(.callout).foregroundStyle(.mint)

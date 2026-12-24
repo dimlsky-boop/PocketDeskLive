@@ -34,6 +34,7 @@ struct Broadcast:NSViewRepresentable {
 struct Studio:View {
     @ObservedObject var desk:Desk
     @StateObject var db=CareStore()
+    @StateObject private var patrol=PatrolHub()
     @StateObject var coach=Coach()
     @State var chosen=""
     @State var focused=false
@@ -50,11 +51,12 @@ struct Studio:View {
             Divider()
             VStack(spacing:0){
             AttentionBar(db:db)
-            if db.tab == .home {deviceWorkspace}
+            PatrolBar(hub:patrol,desk:desk,db:db,paused:paused || desk.pairingOpen || db.tab == .lab || db.locked || demo || setup || coach.liveID != nil,selected:current?.id ?? "")
+            if db.tab == .home {deviceWorkspace.onDisappear{patrol.endShifts("离开工作台，发送已停止")}}
             else if db.tab == .lab {LearningLab(db:db,desk:desk).id(db.park.id)}
             else {CarePage(db:db,coach:coach)}
             }
-        }.background(base).preferredColorScheme(.dark).tint(mint)
+        }.environmentObject(patrol).background(base).preferredColorScheme(.dark).tint(mint)
         .onChange(of:chosen){_,_ in coach.reset()}
         .onChange(of:paused){_,_ in coach.reset()}
         .onChange(of:db.park.id){_,_ in coach.reset()}
@@ -71,7 +73,8 @@ struct Studio:View {
                 Button("离线演练"){demo=true}
                 Button(paused ? "恢复画面":"暂停画面"){paused.toggle()}
                 Button {desk.scan()} label:{Image(systemName:"arrow.clockwise")}.help("刷新连接").disabled(desk.scanning)
-                Button {setup.toggle()} label:{Label("连接设备",systemImage:"plus")}.buttonStyle(.borderedProminent).tint(.indigo)
+                BindButton(desk:desk).disabled(coach.liveID != nil || paused || patrol.duties.values.contains(where:{$0.active}))
+                Button {setup.toggle()} label:{Label("设备管理",systemImage:"slider.horizontal.3")}
             }.padding(.horizontal,20).frame(height:64).background(panel)
             Divider()
             LinkPanel(desk:desk,address:$address,paused:$paused).disabled(coach.liveID != nil)
@@ -83,7 +86,8 @@ struct Studio:View {
                         Image(systemName:"iphone.radiowaves.left.and.right").font(.system(size:44)).foregroundStyle(mint)
                         Text(desk.scanning ? "正在查找设备":"等待手机接入").font(.title2.bold()).padding(.top,14)
                         Text("已授权的安卓手机会自动显示在这里").foregroundStyle(.secondary).padding(.vertical,8)
-                        Button("打开连接面板"){setup=true}
+                        if desk.kit == nil {Button("安装安卓组件"){setup=true}}
+                        else {Text("点右上角「扫码绑定」，用手机的无线调试扫码").foregroundStyle(.secondary)}
                         Spacer()
                     } else {
                         GeometryReader { geo in
@@ -123,6 +127,11 @@ struct Studio:View {
                     }.frame(height:min(130,CGFloat(desk.all.count)*43))
                     Divider()
                     if let c=current {
+                        if let id=patrol.key(c.id),let d=patrol.duties[id],d.active {
+                            Text("自动值班中 · "+c.key).font(.headline)
+                            Text("点击顶部自动值班查看记录，操作手机前请停止发送。")
+                            Button("停止并接管"){d.takeover("手动接管");patrol.now=Date()}
+                        }else{
                         if c.url==nil {
                             if coach.liveID != nil {
                                 ScrollView {LiveCoach(coach:coach,store:db,id:c.id,ready:c.phone?.ready==true && !paused,feed:c.feed)}
@@ -131,20 +140,23 @@ struct Studio:View {
                         if coach.liveID==nil {
                             TaskBox(c:c,feed:c.feed,db:db,paused:paused,focus:{chosen=c.id;focused=true}).id(c.id+db.park.id.uuidString)
                         }
+                        }
+                    } else if !db.park.sandbox {
+                        ScrollView{LiveTrial(db:db).id(db.park.id)}
                     } else {Text("选择设备后可编排 Skydive 任务").foregroundStyle(.secondary)}
                     Spacer(minLength:0)
-                }.padding(18).frame(width:306).background(panel)
+                }.padding(18).frame(width:346).background(panel)
             }
             Divider()
             HStack {
                 Text(desk.error ?? desk.banner).lineLimit(1).foregroundStyle(desk.error == nil ? Color.secondary:.orange)
                 Spacer()
-                Text("LIVE   /   5.6").font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text("LIVE   /   5.14.0").font(.caption.monospaced()).foregroundStyle(.secondary)
             }.font(.callout).padding(.horizontal,18).frame(height:32)
         }.background(base).preferredColorScheme(.dark)
         .onAppear{desk.scan()}
-        .onChange(of:paused){_,p in desk.hold=p;if !p {desk.plan.success();desk.scan()} }
-        .onReceive(ticker){_ in if !desk.busy && !desk.recovering && !paused && !setup {desk.scan()} }
+        .onChange(of:paused){_,p in desk.hold=p;if !p {desk.retryBindings()} }
+        .onReceive(ticker){_ in if !desk.busy && !desk.recovering && !paused && !setup && !desk.pairingOpen {desk.scan()} }
         .onChange(of:desk.all.map(\.id)){_,ids in
             if let id=coach.liveID,!ids.contains(id){coach.reset()}
             if chosen.isEmpty {chosen=ids.first ?? ""}
@@ -183,7 +195,9 @@ struct MirrorTile:View {
                 Text(c.phone?.model ?? (c.url != nil ? "iPhone":"已断开")).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 Circle().fill(!paused && feed.image != nil ? mint:.gray).frame(width:7,height:7)
-                Text(paused ? "暂停":c.url != nil ? "只读":feed.status).font(.caption).lineLimit(1)
+                if feed.cooling && !paused{
+                    Label("等待 · \(feed.cooldownMS) ms",systemImage:"hourglass").font(.caption.monospacedDigit()).foregroundStyle(mint)
+                }else{Text(paused ? "暂停":c.url != nil ? "只读":feed.status).font(.caption).lineLimit(1)}
             }.padding(.horizontal,13).frame(height:39).contentShape(Rectangle()).onTapGesture(perform:choose)
             ZStack {
                 Color.black.opacity(0.56)
@@ -193,7 +207,7 @@ struct MirrorTile:View {
                     VStack(spacing:12) {
                         Image(systemName:"moon.zzz").font(.title)
                         Text("屏幕已熄灭或画面受保护")
-                        Button("唤醒屏幕"){feed.input(["keyevent","224"])}.disabled(feed.busy || coach.liveID != nil)
+                        Button("唤醒屏幕"){feed.userInput(["keyevent","224"])}.disabled(feed.unavailable || coach.liveID != nil)
                         Text("如有锁屏，请在手机上解锁").font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -204,11 +218,18 @@ struct MirrorTile:View {
                             .frame(width:g.size.width,height:g.size.height)
                             .contentShape(Rectangle())
                             .gesture(DragGesture(minimumDistance:0).onEnded { value in
-                                guard coach.liveID==nil else{return}
+                                guard coach.liveID==nil,!feed.unavailable else{return}
                                 guard active else{choose();return}
                                 guard let from=map.point(value.startLocation),let to=map.point(value.location) else{return}
-                                if hypot(value.translation.width,value.translation.height)<6 {feed.input(["tap"]+from)}
-                                else {feed.input(["swipe"]+from+to+["350"])}
+                                if hypot(value.translation.width,value.translation.height)<6 {
+                                    if feed.holdNext {
+                                        if feed.userInput(["swipe"]+from+from+["840"]){feed.holdNext=false}
+                                    }
+                                    else {feed.userInput(["tap"]+from)}
+                                }
+                                else {
+                                    feed.userInput(["swipe"]+from+to+["350"])
+                                }
                             })
                             .allowsHitTesting(coach.liveID==nil)
                             .overlay {if coach.liveID==c.id && active {TeachingOverlay(coach:coach,rect:map.rect)}}
@@ -221,10 +242,10 @@ struct MirrorTile:View {
                 else if !active {Button("选中设备",action:choose)}
                 else {
                     ForEach([4,3,187],id:\.self){code in
-                        Button {feed.input(["keyevent",String(code)])} label:{
+                        Button {feed.userInput(["keyevent",String(code)])} label:{
                             Image(systemName:code==4 ? "chevron.left":code==3 ? "circle":"square").frame(width:32,height:24)
                         }.help(code==4 ? "返回":code==3 ? "主屏幕":"最近任务")
-                    }.disabled(coach.liveID != nil || !ready || feed.black || feed.busy || feed.image==nil)
+                    }.disabled(coach.liveID != nil || !ready || feed.black || feed.unavailable || feed.image==nil)
                 }
             }.buttonStyle(.plain).frame(height:38)
         }.background(panel).clipShape(RoundedRectangle(cornerRadius:14))
@@ -262,17 +283,21 @@ struct TaskBox:View {
                             ForEach(Quality.allCases,id:\.self){q in Text(q.rawValue).tag(q)}
                         }.labelsHidden().pickerStyle(.segmented).disabled(paused || c.phone?.ready != true)
                     }.padding(10).background(base,in:RoundedRectangle(cornerRadius:10))
-                    Button {feed.openWeCom()} label: {
+                    Button {feed.launchFromPanel()} label: {
                         Label("打开手机企业微信",systemImage:"bubble.left.and.bubble.right").frame(maxWidth:.infinity)
-                    }.disabled(feed.black || feed.busy || paused || c.phone?.ready != true)
+                    }.disabled(feed.black || feed.unavailable || paused || c.phone?.ready != true)
                     Picker("",selection:$review) {
+                        Text("接待").tag(4)
+                        Text("卡片").tag(5)
                         Text("任务").tag(3)
                         Text("审核").tag(0)
                         Text("游客").tag(1)
                         Text("操作").tag(2)
                     }.labelsHidden().pickerStyle(.segmented)
                 }
-                if c.url==nil && review==3 {SelfChatPanel(feed:feed,db:db,key:c.key);Divider();PhoneTaskPanel(feed:feed)}
+                if c.url==nil && review==4 {ReceptionPanel(db:db,feed:feed,device:c.id,key:c.key)}
+                else if c.url==nil && review==5 {ForwardPanel(db:db,feed:feed,device:c.id)}
+                else if c.url==nil && review==3 {SelfChatPanel(feed:feed,db:db,key:c.key);Divider();PhoneTaskPanel(feed:feed)}
                 else if c.url==nil && review==1 {VisitorBridge(db:db,feed:feed,device:c.id,key:c.key)}
                 else if c.url==nil && review==0 {
                     ReviewBox(feed:feed,key:c.key)
@@ -288,7 +313,7 @@ struct TaskBox:View {
                         Toggle("已核对会话和输入框",isOn:$verified).toggleStyle(.checkbox)
                         Button("粘贴到手机输入框") {
                             verified=false
-                            if feed.pasteDraft(pasteText) {pasteText="";pasteHint="请核对手机上的文字，尚未发送。"}
+                            if feed.userPaste(pasteText) {pasteText="";pasteHint="请核对手机上的文字，尚未发送。"}
                             else {pasteHint="粘贴未确认，请核对手机，勿重复操作。"}
                         }.disabled(!verified || !feed.stream || !feed.fresh || paused || VideoLink.clipboardPacket(pasteText)==nil)
                         if !pasteHint.isEmpty {Text(pasteHint).font(.caption)}
@@ -299,9 +324,9 @@ struct TaskBox:View {
                         TextField("英文或数字",text:$input).textFieldStyle(.roundedBorder)
                         Button("输入") {
                             if let arg=PhoneFeed.safeText(input) {
-                                if feed.input(["text",arg]) {input=""} else {message="输入已拦截，请先核对当前手机画面。"}
+                                if feed.userInput(["text",arg]) {input=""} else {message="输入已拦截，请先核对当前手机画面。"}
                             }
-                        }.disabled(feed.black || feed.busy || feed.image==nil || paused || PhoneFeed.safeText(input)==nil)
+                        }.disabled(feed.black || feed.unavailable || feed.image==nil || paused || PhoneFeed.safeText(input)==nil)
                     }.help("先点击手机输入框，限 80 个英文字母、数字或空格。不会自动发送。")
                     Button("企微 · 本人自聊测试"){
                         c.instruction="仅查看当前企业微信本人自聊。最新消息为 PING "+c.key+" 且没有已有回复或草稿时，仅起草 PONG "+c.key+" 并等我核对，不发送。其他情况停止。"
@@ -329,5 +354,6 @@ struct TaskBox:View {
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
         }.onChange(of:c.instruction){_,_ in message=""}
+        .onAppear{if db.forwardTicket != nil {review=5}else if !db.park.sandbox && db.park.mode != .assist {review=4}}
     }
 }
