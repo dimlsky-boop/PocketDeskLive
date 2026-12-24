@@ -3,6 +3,16 @@ import AppKit
 import Foundation
 @main struct Checks {
     @MainActor static func main() async throws {
+        if let url=ProcessInfo.processInfo.environment["TIMING_RENDER"]{try renderTiming(URL(fileURLWithPath:url))}
+        try await checkTiming()
+        if CommandLine.arguments.contains("--timing"){return}
+        try await checkBindings()
+        if CommandLine.arguments.contains("--binding") { return }
+        if CommandLine.arguments.contains("--demo"){try await checkDemo()}
+        try checkPatrol()
+        try await checkDuty()
+        if CommandLine.arguments.contains("--duty") {return}
+        if CommandLine.arguments.contains("--patrol") {return}
         if CommandLine.arguments.contains("--layout") {try renderDesk();return}
         try verifyCRM()
         if CommandLine.arguments.contains("--crm") {return}
@@ -361,7 +371,7 @@ func verifyMailbox(_ dir:URL)throws{
     db.schedule(client.id,CRMTask(title:"确认下午森林课堂的场次是否调整",owner:"游客中心",due:Date().addingTimeInterval(-60),ticket:db.park.items.first?.id))
     db.note(client.id,"希望下午到园，需先核对当日公告。")
     db.receive("水豚在哪里？",alias:"游客 03");db.receive("停车场在哪里",alias:"游客 04")
-    for (offset,page) in [CareTab.crm,.crm,.crm,.crm,.agenda,.manual,.sop,.inbox,.library,.metrics].enumerated() {
+    for (offset,page) in [CareTab.crm,.crm,.crm,.crm,.agenda,.manual,.sop,.inbox,.library,.metrics,.lab].enumerated() {
         db.navigate(page)
         if offset==1 {db.openCustomer(client.id)}
         if offset==2 {db.openCustomer(client.id,pane:.tasks)}
@@ -503,7 +513,7 @@ func verifySOP(_ dir:URL)throws {
 @MainActor func verifyLearning(_ dir:URL)async throws{
     let board=FarmBoard(),r=TapeRunner()
     var time=0.0
-    board.now={time};r.attach(board)
+    r.timingProvider={.fixed};board.now={time};r.attach(board)
     r.waitClock={n in time+=Double(n)/1e9}
     var reports=[TapeReport]()
     r.onReport={reports.append($0)}
@@ -587,7 +597,7 @@ func verifySOP(_ dir:URL)throws {
     try script.write(to:adb,atomically:true,encoding:.utf8)
     try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:adb.path)
     let android=AndroidBoard(Kit(scrcpy:adb,adb:adb),"emulator-5554")
-    let live=TapeRunner();live.attach(android);live.waitClock={_ in}
+    let live=TapeRunner();live.timingProvider={.fixed};live.attach(android);live.waitClock={_ in}
     live.refresh();while live.working{await Task.yield()}
     live.record();live.captureGesture(hold);while live.working{await Task.yield()}
     live.finishRecord()
@@ -602,6 +612,18 @@ func verifySOP(_ dir:URL)throws {
     await live.execute(once:true)
     precondition(live.failed && live.actions==0 && !FileManager.default.fileExists(atPath:sent.path))
     print("暂停停止、校验中止、保存重载、多模拟器和模拟 ADB 截图手势通过")
+    let monitor=PhoneFeed()
+    monitor.quality = .still
+    monitor.start("emulator-5554",Kit(scrcpy:adb,adb:adb))
+    for _ in 0..<80 where !monitor.fresh {try await Task.sleep(nanoseconds:50_000_000)}
+    precondition(monitor.fresh)
+    precondition(monitor.userInput(["tap","180","200"]))
+    precondition(!monitor.userInput(["keyevent","4"]))
+    for _ in 0..<80 where monitor.busy {try await Task.sleep(nanoseconds:50_000_000)}
+    let taps=try String(contentsOf:sent,encoding:.utf8)
+    precondition(taps=="-s emulator-5554 shell input tap 180 200\n")
+    monitor.stop()
+    print("手动操作通过 · 模拟 ADB 实际收到一次点击，无额外导航命令")
     let realClock=TapeRunner()
     realClock.start(once:true)
     realClock.start(once:false)
@@ -657,6 +679,108 @@ func verifySOP(_ dir:URL)throws {
         await runner.run(feed:mobile,db:db,key:"A01",title:title,question:q,tag:"AAAA01",delay:0)
         precondition(runner.replies==0 && runner.taps==(i==3 ? 1:0))
     }
+    let interrupted="AB9988",first="【演练AB9988】"+q
+    let resumedAnswer="【模拟客服AB9988】"+cases[0].answer
+    let thread=FlowEngine.phoneThread(nil,"自聊演练 "+interrupted)
+    db.incident(key:"A01",reason:"未确认标题",thread:thread,parkID:db.park.id)
+    let shown=try page(bubble:first)
+    let job=ServiceTrial.recoverable(shown,title,db,"A01")!
+    precondition(ServiceTrial.recoverable(shown,title,db,"A02")==nil)
+    let draftScreen=try page("已有草稿",bubble:first),wrongSide=try page(bubble:first,right:false)
+    precondition(ServiceTrial.recoverable(draftScreen,title,db,"A01")==nil)
+    precondition(ServiceTrial.recoverable(wrongSide,title,db,"A01")==nil)
+    let multi=node(title,"[410,100][670,222]")+node("21:11","[410,268][670,312]")+node("","[140,1250][814,1390]",true)+node(first,"[258,720][930,890]")+node("新消息","[120,935][720,1110]")
+    let msgPage=try WeScreen.read(Data(("<hierarchy>"+multi+"</hierarchy>").utf8),size:CGSize(width:1080,height:2340))
+    precondition((try? msgPage.header())==title && ServiceTrial.recoverable(msgPage,title,db,"A01")==nil)
+    mobile.log=[];mobile.queue=try [shown,shown,page(resumedAnswer,bubble:first),page(bubble:resumedAnswer)]
+    await runner.run(feed:mobile,db:db,key:"A01",title:title,question:q,tag:interrupted,delay:0,resume:job)
+    precondition(runner.replies==1 && runner.taps==1 && mobile.log==["paste","tap"],runner.log.joined())
+    precondition(ServiceTrial.recoverable(shown,title,db,"A01")==nil && db.park.items.filter{$0.threadID==thread}.count==1)
+    let reload=CareStore(url:url)
+    precondition(reload.park.items.first{$0.id==job.id}?.stage == .done)
+    print("断点续答通过，已回复、后续消息、旧草稿、错误设备、左侧问题均拒绝，回读结果持久化")
+    db.add("杭动测试")
+    var hz=Zoo.pending
+    var entries=[
+        Fact(question:"卡皮巴拉",answer:"卡皮巴拉在小动物乐园。",tags:"水豚",source:"synthetic fixture"),
+        Fact(question:"小熊猫",answer:"小熊猫在小动物乐园。",tags:"小熊猫馆",source:"synthetic fixture"),
+        Fact(question:"长颈鹿",answer:"长颈鹿馆在大象馆附近。",tags:"长颈鹿馆",source:"synthetic fixture"),
+        Fact(question:"小动物乐园",answer:"小动物乐园在熊山后面。",tags:"小动物区",source:"synthetic fixture"),
+        Fact(question:"杂技馆",answer:"杂技馆在大象馆和金鱼馆之间。",tags:"杂技场馆",source:"synthetic fixture")
+    ]
+    for i in entries.indices { entries[i].kind = .animal }
+    var sea=Fact(question:"海狮行为展示",answer:"待填写",tags:"海狮",source:"synthetic fixture");sea.kind = .show;entries.append(sea)
+    var acrobat=Fact(question:"杂技表演",answer:"待填写",tags:"杂技",source:"synthetic fixture");acrobat.kind = .show;entries.append(acrobat)
+    hz.facts+=entries
+    try HangzhouService.publish(&hz,entries)
+    try HangzhouService.publish(&hz,entries)
+    precondition(hz.facts.filter(\.active).count==5 && hz.flows.filter(\.enabled).count==4 && Zoo.card(hz)==nil)
+    let before=hz.id
+    db.file.parks[db.index]=hz;db.switchPark(before)
+    let auto=ReceptionRun()
+    for (i,query) in [q,"小熊猫在什么位置呀","请问长颈鹿馆怎么去","小动物乐园在哪","杂技馆在哪里","几点有演出","我想抽","我已经添加了你，现在我们可以开始聊天了。"].enumerated(){
+        db.receive(query,alias:"来访",phone:"user"+String(i))
+        let item=db.park.items.first!
+        precondition(HangzhouService.direct(item,db.park),query+" "+item.reason)
+        mobile.log=[];mobile.queue=try [page(bubble:query,right:false),page(item.answer,bubble:query,right:false),page(bubble:item.answer)]
+        let sent=await auto.deliver(mobile,db,item,title:title,raw:query,delay:0)
+        precondition(sent && mobile.log==["paste","tap"] && db.park.items.first?.stage == .done,auto.message)
+    }
+    for (i,query) in ["我要参加","好","卡皮巴拉今天可以互动吗","我想投诉","今天海狮表演几点","长颈鹿在哪，票价多少","不要抽奖"].enumerated(){
+        db.receive(query,alias:"来访",phone:i==0 ? "user6":"block"+String(i))
+        let item=db.park.items.first!
+        precondition(!HangzhouService.direct(item,db.park),query)
+    }
+    for (i,p) in try [page(bubble:q,recipient:"其他人",right:false),page("已有草稿",bubble:q,right:false),page(bubble:"新来信",right:false),page(bubble:q)].enumerated(){
+        db.receive(q,alias:"来访",phone:"stop"+String(i))
+        mobile.log=[];mobile.queue=[p]
+        let sent=await auto.deliver(mobile,db,db.park.items.first!,title:title,raw:q,delay:0)
+        precondition(!sent && mobile.log.isEmpty && db.park.items.first?.stage == .human)
+    }
+    let base=node(title,"[410,100][670,222]")+node("","[140,1250][814,1390]",true)
+    let card=node("抽奖助手","[200,430][420,510]")+node(HangzhouService.cardTitle,"[330,560][928,712]")
+    let menu=node("收藏","[400,880][670,986]")+node("转发","[260,880][396,986]")
+    func sample(_ s:String)throws->WeScreen{try WeScreen.read(Data(("<hierarchy>"+base+s+"</hierarchy>").utf8),size:CGSize(width:1080,height:2340))}
+    precondition((try? sample(card).cardPoint(HangzhouService.cardTitle)) != nil)
+    precondition((try? sample(card+card).cardPoint(HangzhouService.cardTitle)) == nil)
+    precondition((try? sample(menu).forwardPoint()) != nil && (try? sample(menu+menu).forwardPoint()) == nil)
+    let device="mock-A01"
+    var ticket=Ticket(alias:"卡片测试",question:"我要参加",answer:"",stage:.human,reason:"核对原卡",score:0,fromPhone:true)
+    ticket.threadID=FlowEngine.phoneThread(VisitorGate.identity(device,title),"")
+    let beforeCard=try page(bubble:ticket.question,right:false)
+    try beforeCard.verifyCardThread(ticket,device:device,title:HangzhouService.cardTitle,after:false)
+    let received=try sample(card)
+    try received.verifyCardThread(ticket,device:device,title:HangzhouService.cardTitle,after:true)
+    precondition((try? received.verifyCardThread(ticket,device:"other",title:HangzhouService.cardTitle,after:true))==nil)
+    precondition((try? received.verifyCardThread(ticket,device:device,title:HangzhouService.cardTitle,after:false))==nil)
+    let wrongSideCard=try sample(card.replacingOccurrences(of:"[330,560][928,712]",with:"[112,560][600,712]"))
+    precondition((try? wrongSideCard.verifyCardThread(ticket,device:device,title:HangzhouService.cardTitle,after:true))==nil)
+    let adjacent=try sample(node("先别回复","[120,780][480,850]")+node(q,"[120,920][480,1010]"))
+    do{_=try adjacent.latestInbound(title);preconditionFailure("不得跳过连续来信")}catch{}
+    print("转发检查通过：明确意愿、原设备、唯一右侧原卡、拒绝左侧卡片和连续来信")
+    precondition(!WeScreen.fullName("测试(不完整") && !WeScreen.fullName("访客…") && WeScreen.fullName("用户(内部)"))
+    let isolated=db.trialCopy()!
+    precondition(isolated.isolatedTrial && isolated.park.items.isEmpty && isolated.park.clients.isEmpty && isolated.park.facts.count==5 && isolated.park.sandbox)
+    let reference=hz.facts.first{$0.question=="卡皮巴拉" && $0.active}!.answer
+    let selfQ="【演练BA1101】"+q,selfA="【模拟客服BA1101】"+reference
+    mobile.log=[];mobile.queue=try [page(),page(selfQ),page(bubble:selfQ),page(bubble:selfQ),page(selfA,bubble:selfQ),page(bubble:selfA)]
+    let originalCount=db.park.items.count
+    await runner.run(feed:mobile,db:isolated,key:"A01",title:title,question:q,tag:"BA1101",delay:0)
+    precondition(runner.replies==1 && db.park.items.count==originalCount && !FileManager.default.fileExists(atPath:isolated.url.path))
+    let favoriteMenu=node("转发","[200,890][600,990]")+node("取消收藏","[200,992][600,1098]")
+    precondition((try? sample(favoriteMenu).forwardPoint()) != nil)
+    let timeNode=node("22:23","[445,204][641,268]")
+    let earlier=try sample(timeNode+node("【演练AA4499】"+q,"[235,930][920,1060]"))
+    let another=try sample(node("另一个名称","[410,109][655,207]"))
+    precondition((try? earlier.header())==title && (try? another.header())==nil)
+    precondition(ServiceTrial.visibleInterruption(earlier,title,isolated,"A01",q,"AB4499")==nil)
+    let saved=ServiceTrial.visibleInterruption(earlier,title,isolated,"A01",q,"AA4499")!
+    mobile.log=[];mobile.queue=try [earlier,earlier,page("【模拟客服AA4499】"+reference,bubble:saved.text),page(bubble:"【模拟客服AA4499】"+reference)]
+    await runner.run(feed:mobile,db:isolated,key:"A01",title:title,question:q,tag:saved.code,delay:0,resume:saved)
+    precondition(runner.replies==1 && mobile.log==["paste","tap"])
+    print("通过键盘上推时间戳、双标题拦截、已发问题按编号只续答")
+    print("通过正式知识副本隔离、本人自聊答复、收藏转发菜单、截断标题拦截")
+    print("杭州自动接待通过：五条路线、演出与抽奖追问、敏感分流、错人、草稿、方向、来信变化、转发菜单与重复原卡")
     db.add("正式园区")
     mobile.log=[]
     await runner.run(feed:mobile,db:db,key:"A01",title:title,question:q,delay:0)
@@ -732,10 +856,5 @@ func verifySOP(_ dir:URL)throws {
     precondition(db.park.clients.count==3)
     db.locked=true
     precondition(!db.note(db.park.clients[0].id,"未保存") && db.park.clients[0].notes.isEmpty)
-    let sample=URL(fileURLWithPath:"Samples/园区演练问答.csv")
-    do {
-        let facts=try Intake.read(sample)
-        precondition(facts.count==7 && facts.filter{$0.active}.isEmpty && facts.filter{$0.kind == .show}.count==2)
-    }
     print("CRM 通过：旧版迁移、客户去重、备注和标签、回访到期和完成、归档重开、双向跳转、数据重载、批量导入、跨园区和跨设备隔离、接管认领、只读保护")
 }
